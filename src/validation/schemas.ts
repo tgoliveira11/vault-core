@@ -87,15 +87,25 @@ export const portableVaultBrokerPublicJwkSchema = z.object({
   y: z.string().min(1).max(128),
 }).strict();
 
-export const portableVaultBrokerSealedPukSchema = z.object({
-  version: z.literal("v1"),
-  algorithm: z.literal("ECDH-P256-HKDF-SHA256-A256GCM"),
+const portableVaultBrokerSealedPukFields = z.object({
   brokerPublicJwk: portableVaultBrokerPublicJwkSchema,
   salt: z.string().min(1).max(128),
   iv: z.string().min(1).max(128),
   ciphertext: z.string().min(1).max(128),
   context: z.string().min(1).max(4096),
 }).strict();
+
+export const portableVaultBrokerSealedPukSchema = z.discriminatedUnion("version", [
+  portableVaultBrokerSealedPukFields.extend({
+    version: z.literal("v1"),
+    algorithm: z.literal("ECDH-P256-HKDF-SHA256-A256GCM"),
+  }),
+  portableVaultBrokerSealedPukFields.extend({
+    version: z.literal("v2"),
+    algorithm: z.literal("P256-MLKEM768-HKDF-SHA256-A256GCM"),
+    mlKemCiphertext: z.string().regex(/^[A-Za-z0-9_-]{1451}$/),
+  }),
+]);
 
 export const portableVaultBrokerUnlockResponseSchema = z.object({
   encryptedVaultKey: encryptedPayloadSchema,

@@ -14,6 +14,10 @@ Operational entry point for AI agents and human contributors working on `@tgoliv
 
 Cursor agents: `.cursor/rules/branch-pr-publish.mdc` (always applied).
 
+## Engineering agents
+
+Use [Engineering agents](docs/engineering-agents.md) for scoped implementation and independent review on feature branches.
+
 ## Language
 
 - Source code, identifiers, error messages, tests, comments, and documentation must be written in English.

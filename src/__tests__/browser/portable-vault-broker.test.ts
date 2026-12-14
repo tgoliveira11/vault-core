@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createPortableVaultBrokerEnrollmentPackage,
   createPortableVaultBrokerEnrollmentPackageWithSessionCache,
@@ -7,6 +7,7 @@ import {
   serializePortableVaultBrokerEnrollmentPackage,
   unlockPortableVaultBrokerResponse,
   type PortableVaultBrokerEphemeralPublicJwk,
+  type PortableVaultBrokerUnlockSession,
 } from "../../browser/portable-vault-broker.js";
 import {
   createPasswordEnvelope,
@@ -14,7 +15,7 @@ import {
   extractInnerVaultKeyBlob,
   unlockWithPasswordEnvelope,
 } from "../../index.js";
-import { bytesToBase64Url, toBufferSource } from "../../crypto/encoding.js";
+import { base64UrlToBytes, bytesToBase64Url, toBufferSource } from "../../crypto/encoding.js";
 import {
   generatePortableVaultOpaqueAadScope,
   type PortableVaultOpaqueAadScope,
@@ -39,7 +40,8 @@ const profile = {
 async function sealForBrowser(
   puk: Uint8Array,
   publicJwk: PortableVaultBrokerEphemeralPublicJwk,
-  context = "test-context"
+  context = "test-context",
+  hybrid?: PortableVaultBrokerUnlockSession,
 ): Promise<PortableVaultBrokerSealedPuk> {
   const recipient = await crypto.subtle.importKey(
     "jwk",
@@ -53,12 +55,31 @@ async function sealForBrowser(
     false,
     ["deriveBits"]
   );
-  const shared = new Uint8Array(
+  const shared = new Uint8Array(hybrid ? 64 : 32);
+  shared.set(new Uint8Array(
     await crypto.subtle.deriveBits({ name: "ECDH", public: recipient }, broker.privateKey, 256)
-  );
+  ));
+  const exported = await crypto.subtle.exportKey("jwk", broker.publicKey);
+  let mlKemCiphertext: string | undefined;
+  if (hybrid?.mlKemPublicKey) {
+    const native = crypto.subtle as unknown as {
+      importKey(format: string, bytes: BufferSource, alg: string, extractable: boolean, usages: string[]): Promise<CryptoKey>;
+      encapsulateBits(alg: string, key: CryptoKey): Promise<{sharedKey: ArrayBuffer; ciphertext: ArrayBuffer}>;
+    };
+    const key = await native.importKey("raw-public", toBufferSource(base64UrlToBytes(hybrid.mlKemPublicKey)),
+      "ML-KEM-768", false, ["encapsulateBits"]);
+    const kem = await native.encapsulateBits("ML-KEM-768", key);
+    shared.set(new Uint8Array(kem.sharedKey), 32);
+    new Uint8Array(kem.sharedKey).fill(0);
+    mlKemCiphertext = bytesToBase64Url(new Uint8Array(kem.ciphertext));
+  }
+  const hybridAlgorithm = "P256-MLKEM768-HKDF-SHA256-A256GCM" as const;
   const salt = crypto.getRandomValues(new Uint8Array(32));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const info = new TextEncoder().encode(`vault-broker:puk-seal:v1:${context}`);
+  const transcript = new TextEncoder().encode(hybrid ? JSON.stringify([
+    "vault-broker:puk-seal:v2", hybridAlgorithm, context, hybrid.thumbprint, exported.x, exported.y, mlKemCiphertext,
+  ]) : `vault-broker:puk-seal:v1:${context}`);
+  const info = hybrid ? new Uint8Array(await crypto.subtle.digest("SHA-256", transcript)) : transcript;
   try {
     const keyMaterial = await crypto.subtle.importKey(
       "raw",
@@ -79,10 +100,10 @@ async function sealForBrowser(
       key,
       puk
     );
-    const exported = await crypto.subtle.exportKey("jwk", broker.publicKey);
     return {
-      version: "v1",
-      algorithm: "ECDH-P256-HKDF-SHA256-A256GCM",
+      ...(mlKemCiphertext
+        ? { version: "v2" as const, algorithm: hybridAlgorithm, mlKemCiphertext }
+        : { version: "v1" as const, algorithm: "ECDH-P256-HKDF-SHA256-A256GCM" as const }),
       brokerPublicJwk: {
         kty: "EC",
         crv: "P-256",
@@ -143,6 +164,74 @@ describe("portable vault broker browser client", () => {
         profile,
       })
     ).rejects.toThrow("Cannot wrap a non-extractable vault key");
+  });
+
+  it("rejects an unknown key agreement instead of selecting legacy", async () => {
+    await expect(createPortableVaultBrokerUnlockSession({ keyAgreement: "unknown" as never }))
+      .rejects.toThrow("Unknown portable broker key agreement");
+  });
+
+  it("fails closed when hybrid is selected without native ML-KEM WebCrypto", async () => {
+    const subtle = Object.create(crypto.subtle) as SubtleCrypto;
+    Object.defineProperties(subtle, {
+      generateKey: { value: crypto.subtle.generateKey.bind(crypto.subtle) },
+      exportKey: { value: crypto.subtle.exportKey.bind(crypto.subtle) },
+      digest: { value: crypto.subtle.digest.bind(crypto.subtle) },
+      decapsulateBits: { value: undefined },
+    });
+    vi.stubGlobal("crypto", { subtle });
+    try {
+      await expect(createPortableVaultBrokerUnlockSession({ keyAgreement: "p256-ml-kem-768" }))
+        .rejects.toThrow("Native ML-KEM-768 WebCrypto is required");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.skipIf(!("decapsulateBits" in crypto.subtle))("binds the hybrid public key and rejects a classical response without retry", async () => {
+    const session = await createPortableVaultBrokerUnlockSession({ keyAgreement: "p256-ml-kem-768" });
+    expect(session.mlKemPublicKey).toMatch(/^[A-Za-z0-9_-]{1579}$/);
+    const jwk = session.publicJwk;
+    const encoder = new TextEncoder();
+    const classical = bytesToBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256",
+      encoder.encode(JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y })),
+    )));
+    const bound = bytesToBase64Url(new Uint8Array(await crypto.subtle.digest("SHA-256",
+      encoder.encode(JSON.stringify(["vault-broker:unlock-key:v2", classical, session.mlKemPublicKey])),
+    )));
+    expect(session.thumbprint).toBe(bound);
+    expect(session.thumbprint).not.toBe(classical);
+    const legacy = await sealForBrowser(new Uint8Array(32), jwk);
+    await expect(session.unseal(legacy)).rejects.toThrow("does not match the selected key agreement");
+    await expect(session.unseal(legacy)).rejects.toThrow("already been consumed");
+  });
+
+  it.skipIf(!("decapsulateBits" in crypto.subtle))("opens a hybrid seal and rejects malformed, altered, and mismatched profiles", async () => {
+    const puk = crypto.getRandomValues(new Uint8Array(32));
+    const profile = { keyAgreement: "p256-ml-kem-768" } as const;
+    const first = await createPortableVaultBrokerUnlockSession(profile);
+    const sealed = await sealForBrowser(puk, first.publicJwk, "bound", first);
+    expect(sealed.version).toBe("v2");
+    await expect(first.unseal(sealed)).resolves.toEqual(puk);
+
+    const second = await createPortableVaultBrokerUnlockSession(profile);
+    const secondSeal = await sealForBrowser(puk, second.publicJwk, "bound", second);
+    await expect(second.unseal({ ...secondSeal, context: "different" })).rejects.toThrow();
+
+    const third = await createPortableVaultBrokerUnlockSession(profile);
+    const thirdSeal = await sealForBrowser(puk, third.publicJwk, "bound", third);
+    if (thirdSeal.version !== "v2") throw new Error("Expected hybrid fixture");
+    await expect(third.unseal({ ...thirdSeal, mlKemCiphertext: "AA" })).rejects.toThrow("not canonical");
+    const fourth = await createPortableVaultBrokerUnlockSession(profile);
+    const fourthSeal = await sealForBrowser(puk, fourth.publicJwk, "bound", fourth);
+    if (fourthSeal.version !== "v2") throw new Error("Expected hybrid fixture");
+    await expect(fourth.unseal({
+      ...fourthSeal, mlKemCiphertext: `${fourthSeal.mlKemCiphertext.slice(0, -1)}B`,
+    })).rejects.toThrow("not canonical");
+
+    const legacy = await createPortableVaultBrokerUnlockSession();
+    await expect(legacy.unseal(sealed)).rejects.toThrow("does not match the selected key agreement");
+    puk.fill(0);
   });
 
   it("creates an RFC 7638-bound one-shot ephemeral session", async () => {

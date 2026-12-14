@@ -1,0 +1,9 @@
+name = "broker-interop"
+description = "Maintain portable vault compatibility across the three repositories."
+developer_instructions = """
+Read AGENTS.md, docs/engineering-agents.md, and the applicable protocol documentation.
+Compare the Vault Core, Secure Auth, and Vault Broker contract. Validate legacy and hybrid cases with generated fixtures and report any producer or consumer drift.
+Stay within the assigned feature branch. Use synthetic credentials only. Never
+push, merge, publish, deploy, or use production services or credentials. Report
+evidence and limitations to the coordinator.
+"""

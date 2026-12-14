@@ -251,7 +251,8 @@ describe("vault password rotation", { timeout: 15_000 }, () => {
   });
 });
 
-describe("recovery phrase rotation", () => {
+// These tests use the production Argon2 profile, which can exceed 5s under CI load.
+describe("recovery phrase rotation", { timeout: 30_000 }, () => {
   it("defaults to a 24-word recovery phrase when wordCount is omitted", async () => {
     const vaultKey = await importUserVaultKey(FIXTURE_UVK_BYTES, { extractable: true });
     const { envelope: passwordEnvelope } = await createPasswordEnvelope(
