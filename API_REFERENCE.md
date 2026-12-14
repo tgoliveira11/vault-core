@@ -498,7 +498,7 @@ Import styles once (includes `vc-status-dock-*` classes).
 - `navigateToVaultFullUnlock(href, onNavigate?)` — SPA or hard redirect to full unlock
 - `resolveVaultDockPasskeyAvailability(serverStatus)` — envelope + bound-browser + browser PRF
   heuristic. Set `serverStatus.passkeyUnlockRequiresBrowserPrf: false` for unlock flows without a
-  local WebAuthn PRF ceremony (broker-based portable passkey) to skip the PRF heuristic only; the
+  local WebAuthn PRF ceremony (broker-based portable passkey) to skip the PRF heuristic only; a browser WebAuthn assertion is still required. The
   envelope and bound-browser gates still apply. Omitted or `true` keeps PRF gating.
 - `readVaultStatusDockCollapsedPreference(key?)` / `writeVaultStatusDockCollapsedPreference(collapsed, key?)`
 - Copy helpers: `getVaultStatusDockExpandedCopy`, `getVaultStatusDockHandleLabel`, `DEFAULT_VAULT_STATUS_DOCK_LABELS`

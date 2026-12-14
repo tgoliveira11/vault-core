@@ -16,7 +16,7 @@ major version; compatible corrections should retain explicit deprecation and mig
   `VaultStatusDock` footer link stop hiding passkey unlock behind the browser PRF heuristic.
   Browsers without PRF (notably iOS/iPadOS below 18) previously showed "Passkey unlock is
   unavailable in this browser" for an unlock that works. The passkey envelope and bound-browser
-  gates are unchanged and still apply. Omitting the field, or setting it to `true`, keeps the
+  gates still apply, and the portable flow still requires browser WebAuthn. Omitting the field, or setting it to `true`, keeps the
   previous behavior exactly.
 
 ## [1.8.1] - 2026-07-29

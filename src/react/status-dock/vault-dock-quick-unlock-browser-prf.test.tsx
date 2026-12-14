@@ -13,7 +13,10 @@ const BOUND_PASSKEY_STATUS: VaultServerStatusSnapshot = {
 };
 
 describe("VaultDockQuickUnlock passkeyUnlockRequiresBrowserPrf", () => {
-  afterEach(() => cleanup());
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
 
   it("hides the passkey button without PRF support by default", () => {
     expect(globalThis.PublicKeyCredential).toBeUndefined();
@@ -31,7 +34,10 @@ describe("VaultDockQuickUnlock passkeyUnlockRequiresBrowserPrf", () => {
   });
 
   it("renders the passkey button without PRF support when browser PRF is not required", () => {
-    expect(globalThis.PublicKeyCredential).toBeUndefined();
+    vi.stubGlobal("PublicKeyCredential", class {});
+    vi.stubGlobal("navigator", Object.create(navigator, {
+      credentials: { value: { get: vi.fn() } },
+    }));
 
     render(
       <VaultDockQuickUnlock
@@ -43,5 +49,19 @@ describe("VaultDockQuickUnlock passkeyUnlockRequiresBrowserPrf", () => {
 
     expect(screen.getByRole("button", { name: /unlock with passkey/i })).toBeTruthy();
     expect(screen.queryByText(/passkey unlock is unavailable in this browser/i)).toBeNull();
+  });
+
+  it("shows the unavailable message for portable unlock without WebAuthn", () => {
+    vi.stubGlobal("PublicKeyCredential", undefined);
+    render(
+      <VaultDockQuickUnlock
+        serverStatus={{ ...BOUND_PASSKEY_STATUS, passkeyUnlockRequiresBrowserPrf: false }}
+        onUnlockPassword={vi.fn()}
+        onUnlockPasskey={vi.fn()}
+      />
+    );
+
+    expect(screen.queryByRole("button", { name: /unlock with passkey/i })).toBeNull();
+    expect(screen.getByText(/passkey unlock is unavailable in this browser/i)).toBeTruthy();
   });
 });

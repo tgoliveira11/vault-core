@@ -17,7 +17,7 @@ export type VaultServerStatusSnapshot = {
   /**
    * Set false when passkey unlock does not run a local WebAuthn PRF ceremony (for example a
    * broker-based portable passkey). Defaults to true, where the browser PRF heuristic gates
-   * quick-unlock availability. Envelope and bound-browser gates always apply.
+   * quick-unlock availability. The portable flow still requires WebAuthn, an envelope, and a browser binding.
    */
   passkeyUnlockRequiresBrowserPrf?: boolean;
   /** Explicit feature gate. Emergency state is ignored unless this is true. */

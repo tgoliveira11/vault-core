@@ -205,7 +205,7 @@ Apps inject routes (`unlockPath`, `buildUnlockHref`, `LinkComponent`), server st
 Set `serverStatus.passkeyUnlockRequiresBrowserPrf: false` when dock passkey unlock runs no local
 WebAuthn PRF ceremony (broker-based portable passkey). The dock then skips the browser PRF
 heuristic for the passkey button, the "unavailable in this browser" note, and the footer link
-label, while still requiring a passkey envelope and an active bound-browser flag. Omitting the
+label, while still requiring a passkey envelope and an active bound-browser flag. The browser must still support WebAuthn. Omitting the
 field keeps PRF gating.
 
 ## Vault protected gate (shipped)

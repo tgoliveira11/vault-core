@@ -186,7 +186,7 @@ The field flows into `VaultDockQuickUnlock` and the dock footer link automatical
 browsers that fail the PRF heuristic (notably iOS/iPadOS below 18) hide a working portable unlock
 behind "Passkey unlock is unavailable in this browser." Keep the field omitted or `true` for legacy
 `passkey_prf` unlock, which does depend on browser PRF. The passkey envelope and bound-browser
-gates apply in both cases.
+gates apply in both cases. The portable flow still requires browser WebAuthn to obtain its grant.
 
 ## Legacy PRF migration
 
