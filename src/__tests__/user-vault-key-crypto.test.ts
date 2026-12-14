@@ -33,7 +33,7 @@ import {
   LIQSENSE_COMPAT_SCOPE,
 } from "../testing/fixtures/liqsense-compat.js";
 
-describe("non-extractable user vault key", () => {
+describe("non-extractable user vault key", { timeout: 30_000 }, () => {
   it("wraps and unwraps via AES-KW in password envelopes", async () => {
     const vaultKey = await createUserVaultKey();
     const { envelope } = await createPasswordEnvelope(

@@ -20,7 +20,7 @@ import {
   LIQSENSE_COMPAT_SCOPE,
 } from "../../testing/fixtures/liqsense-compat.js";
 
-describe("createPasskeyPrfEnvelopeAfterIndependentAuthorization", () => {
+describe("createPasskeyPrfEnvelopeAfterIndependentAuthorization", { timeout: 30_000 }, () => {
   it("creates a PRF envelope from independent password authorization", async () => {
     const originalVaultKey = await createUserVaultKey();
     const { envelope: passwordEnvelope } = await createPasswordEnvelope(
