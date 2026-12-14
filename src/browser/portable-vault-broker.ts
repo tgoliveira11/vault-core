@@ -33,6 +33,17 @@ const PUK_BYTES = 32;
 const ECDH_SALT_BYTES = 32;
 const AES_GCM_IV_BYTES = 12;
 const SEALED_PUK_BYTES = PUK_BYTES + 16;
+const HYBRID_PROFILE = "P256-MLKEM768-HKDF-SHA256-A256GCM";
+const ML_KEM_PUBLIC_KEY_BYTES = 1184;
+const ML_KEM_CIPHERTEXT_BYTES = 1088;
+
+type MlKemSubtle = {
+  generateKey(
+    algorithm: "ML-KEM-768", extractable: false, usages: ["decapsulateBits"],
+  ): Promise<CryptoKeyPair>;
+  exportKey(format: "raw-public", key: CryptoKey): Promise<ArrayBuffer>;
+  decapsulateBits(algorithm: "ML-KEM-768", key: CryptoKey, ciphertext: BufferSource): Promise<ArrayBuffer>;
+};
 
 export type PortableVaultBrokerEnrollmentPackage = {
   /** Must be sent only to the trusted broker over TLS, then zeroed with `dispose()`. */
@@ -123,6 +134,8 @@ export type PortableVaultBrokerEphemeralPublicJwk = {
 export type PortableVaultBrokerUnlockSession = {
   publicJwk: PortableVaultBrokerEphemeralPublicJwk;
   thumbprint: string;
+  /** Send this to Secure Auth and the broker with the P-256 JWK for a hybrid session. */
+  mlKemPublicKey?: string;
   /** One-shot authenticated decryption. The private key is dropped after this call. */
   unseal: (sealed: PortableVaultBrokerSealedPuk) => Promise<Uint8Array>;
   dispose: () => void;
@@ -150,8 +163,12 @@ async function publicJwkThumbprint(jwk: PortableVaultBrokerEphemeralPublicJwk): 
 
 async function unsealPuk(
   privateKey: CryptoKey,
-  sealed: PortableVaultBrokerSealedPuk
+  sealed: PortableVaultBrokerSealedPuk,
+  hybrid?: { privateKey: CryptoKey; thumbprint: string },
 ): Promise<Uint8Array> {
+  if ((sealed.version === "v2") !== Boolean(hybrid)) {
+    throw new Error("Portable unlock response does not match the selected key agreement");
+  }
   const brokerPublicKey = await crypto.subtle.importKey(
     "jwk",
     sealed.brokerPublicJwk,
@@ -166,6 +183,8 @@ async function unsealPuk(
   let iv: Uint8Array | null = null;
   let ciphertext: Uint8Array | null = null;
   let info: Uint8Array | null = null;
+  let keyMaterialBytes: Uint8Array<ArrayBuffer> | undefined;
+  let mlKemSecret: Uint8Array | undefined;
   try {
     salt = decodeBoundedBase64Url(sealed.salt, ECDH_SALT_BYTES);
     iv = decodeBoundedBase64Url(sealed.iv, AES_GCM_IV_BYTES);
@@ -177,10 +196,31 @@ async function unsealPuk(
     ) {
       throw new Error("Sealed portable unlock key has invalid field lengths");
     }
-    info = new TextEncoder().encode(`vault-broker:puk-seal:v1:${sealed.context}`);
+    const encoder = new TextEncoder();
+    keyMaterialBytes = new Uint8Array(hybrid ? 64 : 32);
+    keyMaterialBytes.set(sharedBits);
+    if (sealed.version === "v2" && hybrid) {
+      const kemCiphertext = decodeBoundedBase64Url(sealed.mlKemCiphertext, ML_KEM_CIPHERTEXT_BYTES);
+      if (kemCiphertext.length !== ML_KEM_CIPHERTEXT_BYTES
+        || bytesToBase64Url(kemCiphertext) !== sealed.mlKemCiphertext) {
+        throw new Error("Portable unlock ML-KEM ciphertext is not canonical");
+      }
+      const mlKem = crypto.subtle as unknown as MlKemSubtle;
+      mlKemSecret = new Uint8Array(await mlKem.decapsulateBits(
+        "ML-KEM-768", hybrid.privateKey, toBufferSource(kemCiphertext),
+      ));
+      if (mlKemSecret.length !== 32) throw new Error("Invalid ML-KEM shared secret");
+      keyMaterialBytes.set(mlKemSecret, 32);
+      info = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([
+        "vault-broker:puk-seal:v2", HYBRID_PROFILE, sealed.context, hybrid.thumbprint,
+        sealed.brokerPublicJwk.x, sealed.brokerPublicJwk.y, sealed.mlKemCiphertext,
+      ]))));
+    } else {
+      info = encoder.encode(`vault-broker:puk-seal:v1:${sealed.context}`);
+    }
     const keyMaterial = await crypto.subtle.importKey(
       "raw",
-      toBufferSource(sharedBits),
+      keyMaterialBytes,
       "HKDF",
       false,
       ["deriveKey"]
@@ -217,6 +257,8 @@ async function unsealPuk(
     return plaintext;
   } finally {
     sharedBits.fill(0);
+    keyMaterialBytes?.fill(0);
+    mlKemSecret?.fill(0);
     salt?.fill(0);
     iv?.fill(0);
     ciphertext?.fill(0);
@@ -224,27 +266,57 @@ async function unsealPuk(
   }
 }
 
-/** Creates a non-extractable, one-use P-256 key bound into the broker unlock grant. */
-export async function createPortableVaultBrokerUnlockSession(): Promise<PortableVaultBrokerUnlockSession> {
+/** Creates one-use, non-extractable keys. Selecting hybrid never falls back to P-256. */
+export async function createPortableVaultBrokerUnlockSession(
+  options: { keyAgreement?: "p256" | "p256-ml-kem-768" } = {},
+): Promise<PortableVaultBrokerUnlockSession> {
+  const agreement = options.keyAgreement ?? "p256";
+  if (agreement !== "p256" && agreement !== "p256-ml-kem-768") {
+    throw new Error("Unknown portable broker key agreement");
+  }
   const pair = await crypto.subtle.generateKey(
     { name: "ECDH", namedCurve: "P-256" },
     false,
     ["deriveBits"]
   );
   const publicJwk = assertPublicJwk(await crypto.subtle.exportKey("jwk", pair.publicKey));
-  const thumbprint = await publicJwkThumbprint(publicJwk);
+  const classicalThumbprint = await publicJwkThumbprint(publicJwk);
+  let thumbprint = classicalThumbprint;
+  let mlKemPublicKey: string | undefined;
+  let mlKemPrivateKey: CryptoKey | null = null;
+  if (agreement === "p256-ml-kem-768") {
+    const mlKem = crypto.subtle as unknown as MlKemSubtle;
+    if (typeof mlKem.decapsulateBits !== "function") {
+      throw new Error("Native ML-KEM-768 WebCrypto is required for hybrid portable vault unlock");
+    }
+    const kem = await mlKem.generateKey("ML-KEM-768", false, ["decapsulateBits"]);
+    const raw = new Uint8Array(await mlKem.exportKey("raw-public", kem.publicKey));
+    if (kem.privateKey.extractable || raw.length !== ML_KEM_PUBLIC_KEY_BYTES) {
+      throw new Error("Invalid native ML-KEM-768 key pair");
+    }
+    mlKemPublicKey = bytesToBase64Url(raw);
+    const binding = JSON.stringify(["vault-broker:unlock-key:v2", classicalThumbprint, mlKemPublicKey]);
+    thumbprint = bytesToBase64Url(new Uint8Array(
+      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding)),
+    ));
+    mlKemPrivateKey = kem.privateKey;
+  }
   let privateKey: CryptoKey | null = pair.privateKey;
   return {
     publicJwk,
     thumbprint,
+    ...(mlKemPublicKey ? { mlKemPublicKey } : {}),
     async unseal(sealed) {
       if (!privateKey) throw new Error("Portable broker unlock session has already been consumed");
       const oneUseKey = privateKey;
+      const kemKey = mlKemPrivateKey;
       privateKey = null;
-      return unsealPuk(oneUseKey, sealed);
+      mlKemPrivateKey = null;
+      return unsealPuk(oneUseKey, sealed, kemKey ? { privateKey: kemKey, thumbprint } : undefined);
     },
     dispose() {
       privateKey = null;
+      mlKemPrivateKey = null;
     },
   };
 }

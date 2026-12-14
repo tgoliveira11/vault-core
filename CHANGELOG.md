@@ -8,6 +8,8 @@ major version; compatible corrections should retain explicit deprecation and mig
 
 ## [Unreleased]
 
+- Add an opt-in, non-extractable P-256 and ML-KEM-768 hybrid profile for portable broker unlock.
+
 ### Added
 
 - `VaultServerStatusSnapshot.passkeyUnlockRequiresBrowserPrf` (optional). Set it to `false` when

@@ -150,8 +150,11 @@ Browser entry:
 - `createPortableVaultBrokerEnrollmentPackageWithSessionCache(input)` — required for an already-open
   non-extractable UVK; re-wraps owner-scoped inner key material retained only in memory
 - `serializePortableVaultBrokerEnrollmentPackage(package)` — exact direct-to-broker JSON body
-- `createPortableVaultBrokerUnlockSession()` — non-extractable one-use P-256 key, public JWK, and
-  RFC 7638 thumbprint
+- `createPortableVaultBrokerUnlockSession(options?)` creates non-extractable, one-use browser keys
+  and the grant binding. The default is P-256. Pass `{ keyAgreement: "p256-ml-kem-768" }`
+  to require native hybrid WebCrypto. In that mode, send the returned `mlKemPublicKey` with
+  the P-256 JWK to both Secure Auth and Vault Broker. A hybrid session rejects a legacy seal.
+  See the [portable broker protocol](docs/PORTABLE_PASSKEY_BROKER.md#hybrid-portable-unlock-profile).
 - `unlockPortableVaultBrokerResponse(input)` — validates/unseals/unwraps and returns typed
   `unlocked`, `malformed_response`, `puk_unseal_failed`, `completion_receipt_rejected`, or
   `vault_key_unwrap_failed` status; passing the current session operation requires a consumer-owned

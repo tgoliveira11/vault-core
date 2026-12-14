@@ -28,6 +28,10 @@ zero-knowledge against simultaneous compromise of broker runtime, KEK, and datab
 application-specific KEKs, pairwise opaque subjects, short-lived single-use grants, ephemeral-key
 binding, completion receipts, replay protection, rate limits, and audited key rotation. See
 [the portable broker security contract](docs/PORTABLE_PASSKEY_BROKER.md).
+The optional hybrid profile protects the returned PUK with P-256 and ML-KEM-768.
+It requires native browser WebCrypto and an explicit coordinated rollout. It
+does not change the broker trust model, enrollment over TLS, existing storage
+envelopes, or the application's configured grant/receipt signature policy.
 
 Use `assertNoVaultPlaintextFields()` on API request bodies. The guard recursively checks nested
 objects and arrays and safely handles cyclic in-memory objects.

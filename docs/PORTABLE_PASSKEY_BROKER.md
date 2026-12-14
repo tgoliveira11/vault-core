@@ -162,6 +162,41 @@ operations cannot read or mutate it.
 Do not retry with the same ephemeral session. Create a new key and obtain a new grant for every
 attempt. A malformed response, PUK unseal failure, or UVK unwrap failure must leave the vault locked.
 
+## Hybrid portable unlock profile
+
+The legacy profile stays the default for existing deployments. A coordinated
+client can opt into `createPortableVaultBrokerUnlockSession({ keyAgreement:
+"p256-ml-kem-768" })` after validating support in its browser fleet. This profile
+requires native WebCrypto ML-KEM-768 with `raw-public` key support and
+`decapsulateBits`. Both private keys are one-use and non-extractable. An
+unsupported runtime or a v1 response to a hybrid session fails closed.
+
+For the Secure Auth options request send `ephemeralPublicKeyJwk: session.publicJwk`
+and `mlKemPublicKey: session.mlKemPublicKey`. The broker request sends the same
+two keys using `ephemeralPublicJwk` and `mlKemPublicKey`. The ML-KEM value is
+canonical unpadded base64url of 1184 raw public-key bytes. The existing signed
+`epk_thumbprint` becomes base64url SHA-256 of the UTF-8 JSON array
+`["vault-broker:unlock-key:v2", rfc7638P256Thumbprint, mlKemPublicKey]`.
+Secure Auth binds it to the existing single-use operation. The broker verifies
+it before consuming the grant. Signature configuration is independent of the
+key agreement, so an existing ML-DSA-65 policy stays in force.
+
+The v2 seal uses the ordered 32-byte P-256 and 32-byte ML-KEM secrets as HKDF
+input, with a fresh random salt. Its HKDF info and AES-GCM AAD use the SHA-256 digest of a
+UTF-8 JSON array containing the v2 domain, suite identifier, broker operation
+context, grant-bound thumbprint, broker public point coordinates, and the
+canonical 1088-byte ML-KEM ciphertext. The suite is
+`P256-MLKEM768-HKDF-SHA256-A256GCM`. This is an application protocol, not a
+TLS handshake. Stored vault envelopes, enrollment, and receipt verification
+retain their current formats.
+
+Deploy supporting broker and Secure Auth versions before enabling a client.
+After validating the browser and recovery flows, enable `requireHybridUnlock`
+for that app in the broker to reject classical unlock requests. Never catch a
+hybrid error and retry with classical key agreement. Retain password/recovery
+access on browsers without native ML-KEM. Independent crypto review and a
+browser compatibility run are required before any production enablement.
+
 ## Vault status dock
 
 Portable broker unlock runs no local WebAuthn PRF ceremony, so the dock's browser PRF heuristic
