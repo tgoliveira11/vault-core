@@ -8,8 +8,9 @@ major version; compatible corrections should retain explicit deprecation and mig
 
 ## [Unreleased]
 
-- Preserve hybrid portable vault unlock on browsers without native ML-KEM-768.
+## [1.9.1] - 2026-12-15
 
+- Preserve hybrid portable vault unlock on browsers without native ML-KEM-768.
 
 ## [1.9.0] - 2026-12-14
 
