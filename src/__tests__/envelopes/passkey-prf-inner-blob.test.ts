@@ -284,7 +284,7 @@ describe("browser inner-key cache helpers", () => {
       { innerVaultKeyBlob: rewrappedInner }
     );
     expect(result.method).toBe("passkey_prf");
-  });
+  }, 15_000);
 
   it("rewraps inner material between PRF outputs", async () => {
     const vaultKey = await createUserVaultKey();

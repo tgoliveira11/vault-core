@@ -31,7 +31,7 @@ Last reviewed: **2026-07-29** (package version **1.8.0**)
 - AES-256-GCM encrypted payloads with canonical AAD
 - Argon2id password and recovery envelopes (`kdf-v1` legacy, `kdf-v2` recommended)
 - Portable broker crypto/browser client: random PUK, opaque AAD, domain-separated UVK envelope,
-  cache-aware enrollment for an already-open non-extractable UVK, one-use ephemeral P-256 binding with an opt-in native P-256 and ML-KEM-768 profile,
+  cache-aware enrollment for an already-open non-extractable UVK, one-use ephemeral P-256 binding with an opt-in P-256 and ML-KEM-768 profile with browser compatibility,
   strict response validation, PUK unseal/zeroing, typed results
 - Legacy passkey PRF envelope wrap/unwrap, including bounded local candidate-variant matching (no
   cross-device key guarantee)

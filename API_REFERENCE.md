@@ -152,7 +152,7 @@ Browser entry:
 - `serializePortableVaultBrokerEnrollmentPackage(package)` — exact direct-to-broker JSON body
 - `createPortableVaultBrokerUnlockSession(options?)` creates non-extractable, one-use browser keys
   and the grant binding. The default is P-256. Pass `{ keyAgreement: "p256-ml-kem-768" }`
-  to require native hybrid WebCrypto. In that mode, send the returned `mlKemPublicKey` with
+  to require hybrid key agreement. Browsers without native ML-KEM use a one-use software ML-KEM key whose JavaScript buffer is cleared on a best-effort basis after use or disposal. In that mode, send the returned `mlKemPublicKey` with
   the P-256 JWK to both Secure Auth and Vault Broker. A hybrid session rejects a legacy seal.
   See the [portable broker protocol](docs/PORTABLE_PASSKEY_BROKER.md#hybrid-portable-unlock-profile).
 - `unlockPortableVaultBrokerResponse(input)` — validates/unseals/unwraps and returns typed

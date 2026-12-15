@@ -8,6 +8,9 @@ major version; compatible corrections should retain explicit deprecation and mig
 
 ## [Unreleased]
 
+- Preserve hybrid portable vault unlock on browsers without native ML-KEM-768.
+
+
 ## [1.9.0] - 2026-12-14
 
 - Add an opt-in, non-extractable P-256 and ML-KEM-768 hybrid profile for portable broker unlock.
