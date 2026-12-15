@@ -171,20 +171,61 @@ describe("portable vault broker browser client", () => {
       .rejects.toThrow("Unknown portable broker key agreement");
   });
 
-  it("fails closed when hybrid is selected without native ML-KEM WebCrypto", async () => {
-    const subtle = Object.create(crypto.subtle) as SubtleCrypto;
+  it.skipIf(!("encapsulateBits" in crypto.subtle))("opens a native broker seal without browser-native ML-KEM", async () => {
+    const native = crypto;
+    const subtle = Object.create(native.subtle) as SubtleCrypto;
     Object.defineProperties(subtle, {
-      generateKey: { value: crypto.subtle.generateKey.bind(crypto.subtle) },
-      exportKey: { value: crypto.subtle.exportKey.bind(crypto.subtle) },
-      digest: { value: crypto.subtle.digest.bind(crypto.subtle) },
+      generateKey: { value: native.subtle.generateKey.bind(native.subtle) },
+      exportKey: { value: native.subtle.exportKey.bind(native.subtle) },
+      digest: { value: native.subtle.digest.bind(native.subtle) },
       decapsulateBits: { value: undefined },
     });
-    vi.stubGlobal("crypto", { subtle });
+    vi.stubGlobal("crypto", { subtle, getRandomValues: native.getRandomValues.bind(native) });
+    let session: PortableVaultBrokerUnlockSession;
     try {
-      await expect(createPortableVaultBrokerUnlockSession({ keyAgreement: "p256-ml-kem-768" }))
-        .rejects.toThrow("Native ML-KEM-768 WebCrypto is required");
+      session = await createPortableVaultBrokerUnlockSession({ keyAgreement: "p256-ml-kem-768" });
     } finally {
       vi.unstubAllGlobals();
+    }
+
+    const puk = native.getRandomValues(new Uint8Array(32));
+    const sealed = await sealForBrowser(puk, session.publicJwk, "compatibility", session);
+    expect(sealed.version).toBe("v2");
+    await expect(session.unseal(sealed)).resolves.toEqual(puk);
+    await expect(session.unseal(sealed)).rejects.toThrow("already been consumed");
+  });
+
+  it.skipIf(!("encapsulateBits" in crypto.subtle))("uses hybrid compatibility when native public-key export is unsupported", async () => {
+    const nativeExport = crypto.subtle.exportKey.bind(crypto.subtle);
+    const stub = vi.spyOn(crypto.subtle, "exportKey").mockImplementation(
+      (format, key) => String(format) === "raw-public"
+        ? Promise.reject(new DOMException("Unsupported key format", "NotSupportedError"))
+        : nativeExport(format, key)
+    );
+    let session: PortableVaultBrokerUnlockSession;
+    try {
+      session = await createPortableVaultBrokerUnlockSession({ keyAgreement: "p256-ml-kem-768" });
+    } finally {
+      stub.mockRestore();
+    }
+    const puk = crypto.getRandomValues(new Uint8Array(32));
+    const classical = await sealForBrowser(puk, session.publicJwk);
+    await expect(session.unseal(classical)).rejects.toThrow("does not match the selected key agreement");
+    session.dispose();
+  });
+
+  it.skipIf(!("encapsulateBits" in crypto.subtle))("preserves unexpected native ML-KEM failures", async () => {
+    const nativeExport = crypto.subtle.exportKey.bind(crypto.subtle);
+    const stub = vi.spyOn(crypto.subtle, "exportKey").mockImplementation(
+      (format, key) => String(format) === "raw-public"
+        ? Promise.reject(new DOMException("Malformed key", "DataError"))
+        : nativeExport(format, key)
+    );
+    try {
+      await expect(createPortableVaultBrokerUnlockSession({ keyAgreement: "p256-ml-kem-768" }))
+        .rejects.toThrow("Malformed key");
+    } finally {
+      stub.mockRestore();
     }
   });
 

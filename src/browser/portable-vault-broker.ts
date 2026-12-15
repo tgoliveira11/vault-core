@@ -161,10 +161,50 @@ async function publicJwkThumbprint(jwk: PortableVaultBrokerEphemeralPublicJwk): 
   return bytesToBase64Url(new Uint8Array(digest));
 }
 
+type UnlockKem = {
+  publicKey: Uint8Array;
+  decapsulate(ciphertext: Uint8Array): Promise<Uint8Array>;
+  dispose(): void;
+};
+
+async function createUnlockKem(): Promise<UnlockKem> {
+  const native = crypto.subtle as unknown as MlKemSubtle;
+  if (typeof native.decapsulateBits === "function") {
+    try {
+      const pair = await native.generateKey("ML-KEM-768", false, ["decapsulateBits"]);
+      const publicKey = new Uint8Array(await native.exportKey("raw-public", pair.publicKey));
+      if (pair.privateKey.extractable || publicKey.length !== ML_KEM_PUBLIC_KEY_BYTES) {
+        throw new Error("Invalid native ML-KEM-768 key pair");
+      }
+      return {
+        publicKey,
+        async decapsulate(ciphertext) {
+          return new Uint8Array(await native.decapsulateBits(
+            "ML-KEM-768", pair.privateKey, toBufferSource(ciphertext),
+          ));
+        },
+        dispose() {},
+      };
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== "NotSupportedError") throw error;
+    }
+  }
+
+  const { ml_kem768 } = await import("@noble/post-quantum/ml-kem.js");
+  const { publicKey, secretKey } = ml_kem768.keygen();
+  return {
+    publicKey,
+    async decapsulate(ciphertext) {
+      return ml_kem768.decapsulate(ciphertext, secretKey);
+    },
+    dispose() { secretKey.fill(0); },
+  };
+}
+
 async function unsealPuk(
   privateKey: CryptoKey,
   sealed: PortableVaultBrokerSealedPuk,
-  hybrid?: { privateKey: CryptoKey; thumbprint: string },
+  hybrid?: { kem: UnlockKem; thumbprint: string },
 ): Promise<Uint8Array> {
   if ((sealed.version === "v2") !== Boolean(hybrid)) {
     throw new Error("Portable unlock response does not match the selected key agreement");
@@ -205,10 +245,7 @@ async function unsealPuk(
         || bytesToBase64Url(kemCiphertext) !== sealed.mlKemCiphertext) {
         throw new Error("Portable unlock ML-KEM ciphertext is not canonical");
       }
-      const mlKem = crypto.subtle as unknown as MlKemSubtle;
-      mlKemSecret = new Uint8Array(await mlKem.decapsulateBits(
-        "ML-KEM-768", hybrid.privateKey, toBufferSource(kemCiphertext),
-      ));
+      mlKemSecret = await hybrid.kem.decapsulate(kemCiphertext);
       if (mlKemSecret.length !== 32) throw new Error("Invalid ML-KEM shared secret");
       keyMaterialBytes.set(mlKemSecret, 32);
       info = new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify([
@@ -266,7 +303,7 @@ async function unsealPuk(
   }
 }
 
-/** Creates one-use, non-extractable keys. Selecting hybrid never falls back to P-256. */
+/** Creates a one-use session. Selecting hybrid always requires ML-KEM-768. */
 export async function createPortableVaultBrokerUnlockSession(
   options: { keyAgreement?: "p256" | "p256-ml-kem-768" } = {},
 ): Promise<PortableVaultBrokerUnlockSession> {
@@ -283,23 +320,19 @@ export async function createPortableVaultBrokerUnlockSession(
   const classicalThumbprint = await publicJwkThumbprint(publicJwk);
   let thumbprint = classicalThumbprint;
   let mlKemPublicKey: string | undefined;
-  let mlKemPrivateKey: CryptoKey | null = null;
+  let mlKem: UnlockKem | undefined;
   if (agreement === "p256-ml-kem-768") {
-    const mlKem = crypto.subtle as unknown as MlKemSubtle;
-    if (typeof mlKem.decapsulateBits !== "function") {
-      throw new Error("Native ML-KEM-768 WebCrypto is required for hybrid portable vault unlock");
+    mlKem = await createUnlockKem();
+    try {
+      mlKemPublicKey = bytesToBase64Url(mlKem.publicKey);
+      const binding = JSON.stringify(["vault-broker:unlock-key:v2", classicalThumbprint, mlKemPublicKey]);
+      thumbprint = bytesToBase64Url(new Uint8Array(
+        await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding)),
+      ));
+    } catch (error) {
+      mlKem.dispose();
+      throw error;
     }
-    const kem = await mlKem.generateKey("ML-KEM-768", false, ["decapsulateBits"]);
-    const raw = new Uint8Array(await mlKem.exportKey("raw-public", kem.publicKey));
-    if (kem.privateKey.extractable || raw.length !== ML_KEM_PUBLIC_KEY_BYTES) {
-      throw new Error("Invalid native ML-KEM-768 key pair");
-    }
-    mlKemPublicKey = bytesToBase64Url(raw);
-    const binding = JSON.stringify(["vault-broker:unlock-key:v2", classicalThumbprint, mlKemPublicKey]);
-    thumbprint = bytesToBase64Url(new Uint8Array(
-      await crypto.subtle.digest("SHA-256", new TextEncoder().encode(binding)),
-    ));
-    mlKemPrivateKey = kem.privateKey;
   }
   let privateKey: CryptoKey | null = pair.privateKey;
   return {
@@ -309,14 +342,19 @@ export async function createPortableVaultBrokerUnlockSession(
     async unseal(sealed) {
       if (!privateKey) throw new Error("Portable broker unlock session has already been consumed");
       const oneUseKey = privateKey;
-      const kemKey = mlKemPrivateKey;
+      const kem = mlKem;
       privateKey = null;
-      mlKemPrivateKey = null;
-      return unsealPuk(oneUseKey, sealed, kemKey ? { privateKey: kemKey, thumbprint } : undefined);
+      mlKem = undefined;
+      try {
+        return await unsealPuk(oneUseKey, sealed, kem ? { kem, thumbprint } : undefined);
+      } finally {
+        kem?.dispose();
+      }
     },
     dispose() {
       privateKey = null;
-      mlKemPrivateKey = null;
+      mlKem?.dispose();
+      mlKem = undefined;
     },
   };
 }
